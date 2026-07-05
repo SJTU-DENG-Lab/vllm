@@ -21,6 +21,7 @@ from vllm.entrypoints.openai.engine.protocol import (
     RequestResponseMetadata,
     UsageInfo,
 )
+from vllm.entrypoints.openai.usage_utils import apply_dllm_usage_metrics
 from vllm.entrypoints.serve.utils.api_utils import get_max_tokens
 from vllm.inputs import EngineInput
 from vllm.logger import init_logger
@@ -313,6 +314,7 @@ class OpenAIServingChatBatch(OpenAIServingChat):
             completion_tokens=total_completion_tokens,
             total_tokens=total_prompt_tokens + total_completion_tokens,
         )
+        apply_dllm_usage_metrics(usage, final_results.values())
         request_metadata.final_usage_info = usage
 
         choices.sort(key=lambda c: c.index)

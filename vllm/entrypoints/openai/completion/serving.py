@@ -34,6 +34,7 @@ from vllm.entrypoints.openai.engine.protocol import (
     UsageInfo,
 )
 from vllm.entrypoints.openai.models.serving import OpenAIServingModels
+from vllm.entrypoints.openai.usage_utils import apply_dllm_usage_metrics
 from vllm.entrypoints.serve.utils.api_utils import get_max_tokens, should_include_usage
 from vllm.entrypoints.serve.utils.request_logger import RequestLogger
 from vllm.exceptions import VLLMValidationError
@@ -291,6 +292,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
         previous_text_lens = [0] * num_choices * num_prompts
         previous_num_tokens = [0] * num_choices * num_prompts
         has_echoed = [False] * num_choices * num_prompts
+        final_res_batch: list[RequestOutput | None] = [None] * num_prompts
         num_prompt_tokens = [0] * num_prompts
         num_cached_tokens = None
         first_iteration = True
@@ -302,6 +304,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
 
         try:
             async for prompt_idx, res in result_generator:
+                final_res_batch[prompt_idx] = res
                 prompt_token_ids = res.prompt_token_ids
                 prompt_logprobs = res.prompt_logprobs
 
@@ -441,6 +444,10 @@ class OpenAIServingCompletion(GenerateBaseServing):
                 completion_tokens=total_completion_tokens,
                 total_tokens=total_prompt_tokens + total_completion_tokens,
             )
+            apply_dllm_usage_metrics(
+                final_usage_info,
+                (res for res in final_res_batch if res is not None),
+            )
 
             if self.enable_prompt_tokens_details and num_cached_tokens is not None:
                 final_usage_info.prompt_tokens_details = PromptTokenUsageInfo(
@@ -578,6 +585,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
             completion_tokens=num_generated_tokens,
             total_tokens=num_prompt_tokens + num_generated_tokens,
         )
+        apply_dllm_usage_metrics(usage, final_res_batch)
 
         if (
             self.enable_prompt_tokens_details

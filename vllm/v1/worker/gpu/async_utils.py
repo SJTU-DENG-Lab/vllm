@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import contextlib
+import time
 
 import numpy as np
 import torch
@@ -17,6 +18,9 @@ class AsyncOutput(AsyncModelRunnerOutput):
         num_sampled_tokens: torch.Tensor,
         main_stream: torch.cuda.Stream,
         copy_stream: torch.cuda.Stream,
+        dllm_step_start_time_s: float | None = None,
+        dllm_step_start_event: torch.cuda.Event | None = None,
+        dllm_step_phases: dict[str, str] | None = None,
     ):
         # NOTE(woosuk): We must retain references to the GPU tensors,
         # as the copy operations are performed on a different CUDA stream than
@@ -24,7 +28,12 @@ class AsyncOutput(AsyncModelRunnerOutput):
         self.model_runner_output = model_runner_output
         self.sampler_output = sampler_output
         self.num_sampled_tokens = num_sampled_tokens
-        self.copy_event = torch.Event()
+        self.dllm_step_start_time_s = dllm_step_start_time_s
+        self.dllm_step_start_event = dllm_step_start_event
+        self.dllm_step_phases = dllm_step_phases
+        self.copy_event = torch.cuda.Event(
+            enable_timing=dllm_step_start_event is not None
+        )
 
         with stream(copy_stream, main_stream):
             copy_stream.wait_stream(main_stream)
@@ -47,6 +56,16 @@ class AsyncOutput(AsyncModelRunnerOutput):
 
     def get_output(self) -> ModelRunnerOutput:
         self.copy_event.synchronize()
+        if self.dllm_step_start_event is not None:
+            dllm_step_elapsed_s = (
+                self.dllm_step_start_event.elapsed_time(self.copy_event) / 1000.0
+            )
+        elif self.dllm_step_start_time_s is not None:
+            dllm_step_elapsed_s = max(
+                time.perf_counter() - self.dllm_step_start_time_s, 0.0
+            )
+        else:
+            dllm_step_elapsed_s = None
 
         # NOTE(woosuk): The following code is to ensure compatibility with
         # the existing model runner.
@@ -66,6 +85,29 @@ class AsyncOutput(AsyncModelRunnerOutput):
         if self.logprobs_tensors is not None:
             self.model_runner_output.logprobs = self.logprobs_tensors.tolists()
         self.model_runner_output.prompt_logprobs_dict = self.prompt_logprobs_dict
+        if dllm_step_elapsed_s is not None and self.dllm_step_phases is not None:
+            dllm_step_stats: dict[str, dict[str, float | int]] = {}
+            for req_idx, req_id in enumerate(self.model_runner_output.req_ids):
+                phase = self.dllm_step_phases.get(req_id)
+                if phase == "prefill":
+                    dllm_step_stats[req_id] = {
+                        "prefill_steps": 1,
+                        "decode_steps": 0,
+                        "prefill_time_s": dllm_step_elapsed_s,
+                        "decode_time_s": 0.0,
+                        "prefill_output_tokens": 0,
+                        "decode_output_tokens": 0,
+                    }
+                elif phase == "decode":
+                    dllm_step_stats[req_id] = {
+                        "prefill_steps": 0,
+                        "decode_steps": 1,
+                        "prefill_time_s": 0.0,
+                        "decode_time_s": dllm_step_elapsed_s,
+                        "prefill_output_tokens": 0,
+                        "decode_output_tokens": len(sampled_token_ids[req_idx]),
+                    }
+            self.model_runner_output.dllm_step_stats = dllm_step_stats
         return self.model_runner_output
 
 

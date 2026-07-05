@@ -113,6 +113,28 @@ class UsageInfo(OpenAIBaseModel):
     total_tokens: int = 0
     completion_tokens: int | None = 0
     prompt_tokens_details: PromptTokenUsageInfo | None = None
+    nfe: int | None = None
+    num_steps: int | None = None
+    decode_steps: int | None = None
+    dllm_steps: int | None = None
+    num_forward_steps: int | None = None
+    dllm_prefill_steps: int | None = None
+    dllm_decode_steps: int | None = None
+    dllm_prefill_output_tokens: int | None = None
+    dllm_decode_output_tokens: int | None = None
+    prefill_time_s: float | None = None
+    decode_time_s: float | None = None
+    e2e_time_s: float | None = None
+    tpf: float | None = None
+    decode_tpf: float | None = None
+    prefill_tps: float | None = None
+    decode_tps: float | None = None
+    e2e_tps: float | None = None
+    aggregate_decode_tps: float | None = None
+    avg_decode_tps: float | None = None
+    aggregate_e2e_tps: float | None = None
+    avg_e2e_tps: float | None = None
+    dllm_time_semantics: str | None = None
 
 
 class RequestResponseMetadata(BaseModel):

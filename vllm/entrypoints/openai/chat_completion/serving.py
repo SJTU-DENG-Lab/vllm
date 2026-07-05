@@ -47,6 +47,7 @@ from vllm.entrypoints.openai.engine.protocol import (
     UsageInfo,
 )
 from vllm.entrypoints.openai.models.serving import OpenAIServingModels
+from vllm.entrypoints.openai.usage_utils import apply_dllm_usage_metrics
 from vllm.entrypoints.serve.utils.api_utils import get_max_tokens, should_include_usage
 from vllm.entrypoints.serve.utils.request_logger import RequestLogger
 from vllm.entrypoints.serve.utils.tool_calls_utils import (
@@ -431,6 +432,7 @@ class OpenAIServingChat(GenerateBaseServing):
             tool_choice_function_name = None
 
         previous_texts = [""] * num_choices
+        final_res: RequestOutput | None = None
 
         try:
             if self.parser_cls is not None:
@@ -463,6 +465,7 @@ class OpenAIServingChat(GenerateBaseServing):
 
         try:
             async for res in result_generator:
+                final_res = res
                 if res.prompt_token_ids is not None:
                     num_prompt_tokens = len(res.prompt_token_ids)
                     if res.encoder_prompt_token_ids is not None:
@@ -746,6 +749,8 @@ class OpenAIServingChat(GenerateBaseServing):
                     completion_tokens=completion_tokens,
                     total_tokens=num_prompt_tokens + completion_tokens,
                 )
+                if final_res is not None:
+                    apply_dllm_usage_metrics(final_usage, [final_res])
                 final_usage.prompt_tokens_details = _make_prompt_tokens_details(
                     self.enable_prompt_tokens_details,
                     num_cached_tokens,
@@ -773,6 +778,11 @@ class OpenAIServingChat(GenerateBaseServing):
                 completion_tokens=num_completion_tokens,
                 total_tokens=num_prompt_tokens + num_completion_tokens,
             )
+            if final_res is not None:
+                apply_dllm_usage_metrics(
+                    request_metadata.final_usage_info,
+                    [final_res],
+                )
 
             # Log complete streaming response if output logging is enabled
             if self.enable_log_outputs and self.request_logger:
@@ -995,6 +1005,7 @@ class OpenAIServingChat(GenerateBaseServing):
             completion_tokens=num_generated_tokens,
             total_tokens=num_prompt_tokens + num_generated_tokens,
         )
+        apply_dllm_usage_metrics(usage, [final_res])
         usage.prompt_tokens_details = _make_prompt_tokens_details(
             self.enable_prompt_tokens_details,
             final_res.num_cached_tokens,

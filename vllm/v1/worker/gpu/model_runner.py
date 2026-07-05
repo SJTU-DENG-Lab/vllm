@@ -1283,6 +1283,26 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # Update the EPLB meta.
         self.eplb.prepare_forward(self.model_config, input_batch.num_tokens)
 
+        dllm_step_phases = None
+        if (
+            not dummy_run
+            and self.model_config.is_diffusion
+            and self.is_last_pp_rank
+        ):
+            dllm_step_phases = {
+                req_id: (
+                    "prefill" if bool(input_batch.is_prefilling_np[i]) else "decode"
+                )
+                for i, req_id in enumerate(input_batch.req_ids)
+            }
+        dllm_step_start_time_s = (
+            time.perf_counter() if dllm_step_phases is not None else None
+        )
+        dllm_step_start_event = None
+        if dllm_step_phases is not None:
+            dllm_step_start_event = torch.cuda.Event(enable_timing=True)
+            dllm_step_start_event.record(self.main_stream)
+
         # Run model.
         if batch_desc.cg_mode == CUDAGraphMode.FULL:
             # Use explicit cudagraph replay for FULL mode.
@@ -1346,6 +1366,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             hidden_states=hidden_states,
             aux_hidden_states=aux_hidden_states,
             finished_req_ids=finished_req_ids,
+            dllm_step_start_time_s=dllm_step_start_time_s,
+            dllm_step_start_event=dllm_step_start_event,
+            dllm_step_phases=dllm_step_phases,
         )
 
         if not self.is_last_pp_rank:
@@ -1368,6 +1391,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         hidden_states = self.execute_model_state.hidden_states
         aux_hidden_states = self.execute_model_state.aux_hidden_states
         finished_req_ids = self.execute_model_state.finished_req_ids
+        dllm_step_start_time_s = self.execute_model_state.dllm_step_start_time_s
+        dllm_step_start_event = self.execute_model_state.dllm_step_start_event
+        dllm_step_phases = self.execute_model_state.dllm_step_phases
         self.execute_model_state = None
 
         if not self.is_last_pp_rank:
@@ -1428,6 +1454,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             num_sampled_tokens=num_sampled,
             main_stream=self.main_stream,
             copy_stream=self.output_copy_stream,
+            dllm_step_start_time_s=dllm_step_start_time_s,
+            dllm_step_start_event=dllm_step_start_event,
+            dllm_step_phases=dllm_step_phases,
         )
 
         mm_inputs: tuple[list[torch.Tensor], torch.Tensor] | None = None
@@ -1606,3 +1635,6 @@ class ExecuteModelState(NamedTuple):
     hidden_states: torch.Tensor | None
     aux_hidden_states: list[torch.Tensor] | None
     finished_req_ids: set[str]
+    dllm_step_start_time_s: float | None
+    dllm_step_start_event: torch.cuda.Event | None
+    dllm_step_phases: dict[str, str] | None

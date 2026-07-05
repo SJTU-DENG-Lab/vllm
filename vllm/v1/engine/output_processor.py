@@ -778,6 +778,9 @@ class OutputProcessor:
         engine_core_timestamp: float | None,
         iteration_stats: IterationStats | None,
     ):
+        if req_state.stats is not None and engine_core_output.dllm_stats is not None:
+            req_state.stats.dllm_stats = engine_core_output.dllm_stats
+
         if iteration_stats is None:
             return
 

@@ -219,6 +219,9 @@ class RequestStateStats:
     # Track if this request is corrupted (NaNs in logits)
     is_corrupted: bool = False
 
+    # Server-side diffusion/DLLM timing accumulated in EngineCore.
+    dllm_stats: dict[str, Any] | None = None
+
 
 @dataclass
 class FinishedRequestStats:

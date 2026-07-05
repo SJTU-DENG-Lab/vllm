@@ -65,6 +65,39 @@ from vllm.v1.utils import record_function_or_nullcontext
 logger = init_logger(__name__)
 
 
+_DLLM_STAT_KEYS = (
+    "prefill_steps",
+    "decode_steps",
+    "prefill_time_s",
+    "decode_time_s",
+    "prefill_output_tokens",
+    "decode_output_tokens",
+)
+
+
+def _accumulate_dllm_step_stats(
+    request: Request,
+    step_stats: dict[str, Any] | None,
+    decode_output_tokens: int,
+) -> None:
+    if not step_stats:
+        return
+
+    if request.dllm_stats is None:
+        request.dllm_stats = {key: 0.0 for key in _DLLM_STAT_KEYS}
+
+    # The scheduler may trim tokens due to stop/eos handling. Use the final
+    # emitted token count for decode output counters.
+    adjusted_stats = dict(step_stats)
+    if adjusted_stats.get("decode_steps", 0):
+        adjusted_stats["decode_output_tokens"] = decode_output_tokens
+
+    for key in _DLLM_STAT_KEYS:
+        request.dllm_stats[key] = request.dllm_stats.get(key, 0.0) + adjusted_stats.get(
+            key, 0.0
+        )
+
+
 class Scheduler(SchedulerInterface):
     def __init__(
         self,
@@ -1511,6 +1544,7 @@ class Scheduler(SchedulerInterface):
         num_nans_in_logits = model_runner_output.num_nans_in_logits
         kv_connector_output = model_runner_output.kv_connector_output
         cudagraph_stats = model_runner_output.cudagraph_stats
+        dllm_step_stats = model_runner_output.dllm_step_stats or {}
 
         # Every GPU write enqueued by this and earlier steps has completed, so it is
         # safe to return deferred-free blocks to the pool.
@@ -1726,6 +1760,11 @@ class Scheduler(SchedulerInterface):
 
             # Get prompt logprobs for this request.
             prompt_logprobs_tensors = prompt_logprobs_dict.get(req_id)
+            _accumulate_dllm_step_stats(
+                request,
+                dllm_step_stats.get(req_id),
+                decode_output_tokens=len(new_token_ids),
+            )
             if (
                 new_token_ids
                 or pooler_output is not None
@@ -1748,6 +1787,7 @@ class Scheduler(SchedulerInterface):
                         trace_headers=request.trace_headers,
                         routed_experts=routed_experts,
                         num_nans_in_logits=request.num_nans_in_logits,
+                        dllm_stats=request.get_dllm_stats(),
                     )
                 )
             else:

@@ -175,6 +175,7 @@ class Request:
         self.num_preemptions = 0
 
         self.prefill_stats: PrefillStats | None = PrefillStats()
+        self.dllm_stats: dict[str, float | int] | None = None
 
         self.block_hashes: list[BlockHash] = []
         # Store the block hasher without binding self to avoid creating a
@@ -305,6 +306,11 @@ class Request:
         prefill_stats = self.prefill_stats
         self.prefill_stats = None
         return prefill_stats
+
+    def get_dllm_stats(self) -> dict[str, float | int] | None:
+        if self.dllm_stats is None:
+            return None
+        return dict(self.dllm_stats)
 
     def __lt__(self, other: "Request") -> bool:
         """
